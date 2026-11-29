@@ -1269,6 +1269,10 @@
     return status.planned > 0 && status.rest === 0;
   }
 
+  function fundingDisplayState(a) {
+    const status = window.Accounting.fundingStatus(data, period, a.id);
+    return status.planned <= 0 ? "neutral" : status.rest === 0 ? "confirmed" : "pending";
+  }
   function fundingSummary(accounts) {
     return accounts.reduce((total, a) => {
       const status = window.Accounting.fundingStatus(data, period, a.id);
@@ -1299,7 +1303,7 @@
       accountPick = group.children[0]?.id || "";
     const account = acc(accountPick);
     const fundingChildren = group.children.filter(
-      (a) => fundedItems(a).length > 0,
+      (a) => fundedAmount(a) > 0,
     );
     const allDone =
       fundingChildren.length > 0 && fundingChildren.every(isAccountConfirmed);
@@ -1308,17 +1312,17 @@
     const confirmedTotal = groupFunding.funded;
     const completed = groups.filter(
       (g) =>
-        g.children.some((a) => fundedItems(a).length) &&
+        g.children.some((a) => fundedAmount(a) > 0) &&
         g.children
-          .filter((a) => fundedItems(a).length)
+          .filter((a) => fundedAmount(a) > 0)
           .every(isAccountConfirmed),
     ).length;
     const groupOptions = groups.map((g) => {
-      const active = g.children.filter((a) => fundedItems(a).length);
+      const active = g.children.filter((a) => fundedAmount(a) > 0);
       const complete = active.length > 0 && active.every(isAccountConfirmed);
       return [
         g.name,
-        (complete ? "✓ " : "○ ") +
+        (active.length === 0 ? "— " : complete ? "✓ " : "○ ") +
           g.name +
           " — " +
           money(g.children.reduce((z, a) => z + fundedAmount(a), 0)) +
@@ -1331,7 +1335,7 @@
     });
     const accountOpts = group.children.map((a) => [
       a.id,
-      (isAccountConfirmed(a) ? "✓ " : "○ ") +
+      (fundingDisplayState(a) === "neutral" ? "— " : isAccountConfirmed(a) ? "✓ " : "○ ") +
         a.name +
         " • " +
         money(fundedAmount(a)) +
@@ -1357,11 +1361,13 @@
       "</select></label></div>";
     const bankBanner =
       '<div class="bank-banner ' +
-      (allDone ? "confirmed" : "pending") +
+      (fundingChildren.length === 0 ? "neutral" : allDone ? "confirmed" : "pending") +
       '"><b>' +
       esc(bankPick) +
       "</b><span>" +
-      (allDone
+      (fundingChildren.length === 0
+        ? "لا يحتاج تحويلًا هذا الشهر"
+        : allDone
         ? "✓ جميع الحسابات مؤكدة لهذا الشهر"
         : "بانتظار تأكيد " + (fundingChildren.length - marked) + " حساب") +
       "</span><strong>" +
@@ -1376,7 +1382,7 @@
       "</strong></div>";
     const acct =
       '<div class="funding-account ' +
-      (account && isAccountConfirmed(account) ? "confirmed" : "pending") +
+      (account ? fundingDisplayState(account) : "neutral") +
       '">' +
       (account
         ? "<b>" +
@@ -1389,8 +1395,8 @@
           money(accountBalance(account)) +
           "</strong>" +
           '<span class="fund-state">' +
-          (fundedItems(account).length === 0
-            ? "لا توجد بنود مخصصة لهذا الحساب"
+          (fundingDisplayState(account) === "neutral"
+            ? "لا يحتاج تحويلًا هذا الشهر"
             : isAccountConfirmed(account)
               ? "✓ تم تأكيد تمويل الحساب لهذا الشهر"
               : window.Accounting.fundingStatus(data, period, account.id).funded > 0
@@ -1423,7 +1429,7 @@
             )
             .join("") +
           "</div>" +
-          (fundedItems(account).length
+          (fundedAmount(account) > 0
             ? button(
                 isAccountConfirmed(account)
                   ? "إلغاء تأكيد هذا الحساب"
@@ -1454,7 +1460,7 @@
         "</p>"
       : "";
     const names = groups.map((g) => {
-      const active = g.children.filter((a) => fundedItems(a).length),
+      const active = g.children.filter((a) => fundedAmount(a) > 0),
         complete = active.length > 0 && active.every(isAccountConfirmed);
       return {
         title: g.name,
@@ -1464,8 +1470,8 @@
           active.filter(isAccountConfirmed).length +
           " مؤكد",
         value: money(g.children.reduce((z, a) => z + fundedAmount(a), 0)),
-        tag: complete ? "مكتمل" : active.length ? "قيد التأكيد" : "لا بنود",
-        tagType: complete ? "done" : "warn",
+        tag: complete ? "مكتمل" : active.length ? "قيد التأكيد" : "لا يحتاج تحويلًا هذا الشهر",
+        tagType: complete ? "done" : active.length ? "warn" : "",
       };
     });
     return (

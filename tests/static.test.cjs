@@ -88,3 +88,22 @@ test("funding summary preserves previous confirmation after a new allocation", (
   assert.deepEqual(summary(), {planned:100,funded:100,rest:0});
   assert.equal(context.data.moves.length, 0);
 });
+
+test("zero allocations show neutral for every account role", () => {
+  const context = {window:{}};
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root,"accounting-engine.js"),"utf8"),context);
+  context.window.Accounting=context.Accounting;context.period="2026-12";
+  context.data={accounts:[],budget:[],moves:[]};
+  const source=fs.readFileSync(path.join(root,"actual-v1.js"),"utf8");
+  vm.runInContext(source.slice(source.indexOf("  function fundingDisplayState(a)"),source.indexOf("  function fundingSummary(accounts)")),context);
+  for(const role of ["bank","cash","reserve","investment"]){
+    context.data.accounts=[{id:"a",role}];
+    context.data.budget=[{id:"zero",month:"2026-12",bankAccountId:"a",amount:0}];
+    assert.equal(vm.runInContext('fundingDisplayState(data.accounts[0])',context),"neutral");
+  }
+  context.data.budget[0].amount=10;
+  assert.equal(vm.runInContext('fundingDisplayState(data.accounts[0])',context),"pending");
+  context.data.priorFunding={"2026-12":{a:10}};
+  assert.equal(vm.runInContext('fundingDisplayState(data.accounts[0])',context),"confirmed");
+});
