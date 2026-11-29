@@ -571,18 +571,23 @@
     );
   }
   function isSameSms(raw, parsed) {
-    const key = window.FinanceImport.hash(window.FinanceImport.normalize(raw));
-    return (
-      data.seenHashes?.[key] ||
-      data.seenHashes?.[parsed.hash] ||
-      data.moves.some(
-        (m) =>
-          m.raw &&
-          window.FinanceImport.normalize(m.raw) ===
-            window.FinanceImport.normalize(raw),
-      )
-    );
+    const normalize = window.FinanceImport.normalize;
+    const text = normalize(raw);
+    const hashes = [window.FinanceImport.hash(text), parsed.hash].filter(Boolean);
+    const matches = (m) =>
+      (m.raw && normalize(m.raw) === text) ||
+      (m.smsHashes || []).some((h) => hashes.includes(h));
+    // Reversed records remain in the audit trail, but do not block reposting.
+    if (data.moves.some((m) => window.Accounting.active(m) && matches(m))) return true;
+    const cancelled = [
+      ...data.moves.filter((m) => m.posted === false),
+      ...(data.voidedMoves || []).map((x) => x.move).filter(Boolean),
+    ];
+    if (cancelled.some(matches)) return false;
+    // Keep protection for historical fingerprints without a linked live move.
+    return hashes.some((h) => !!data.seenHashes?.[h]);
   }
+
   function matchingMoneyMovement(kind, sum, date, debtId, from, to) {
     return data.moves.find(
       (m) =>

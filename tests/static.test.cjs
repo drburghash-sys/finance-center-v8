@@ -107,3 +107,22 @@ test("zero allocations show neutral for every account role", () => {
   context.data.priorFunding={"2026-12":{a:10}};
   assert.equal(vm.runInContext('fundingDisplayState(data.accounts[0])',context),"confirmed");
 });
+
+test("SMS can be reposted after undo and is blocked again after repost", () => {
+  const context={window:{FinanceImport:{normalize:x=>x.trim(),hash:x=>'hash-'+x},Accounting:{active:m=>m.posted!==false&&!m.importedHistory}}};
+  vm.createContext(context);
+  const source=fs.readFileSync(path.join(root,"actual-v1.js"),"utf8");
+  const start=source.indexOf("  function isSameSms(raw, parsed) {");
+  vm.runInContext(source.slice(start,source.indexOf("\n  function ",start+5)),context);
+  context.data={moves:[{id:'old',raw:'purchase 25',posted:true,smsHashes:['hash-purchase 25']}],seenHashes:{'hash-purchase 25':1},voidedMoves:[]};
+  const duplicate=()=>vm.runInContext('isSameSms("purchase 25",{hash:"hash-purchase 25"})',context);
+  assert.equal(duplicate(),true);
+  context.data.moves[0].posted=false;
+  assert.equal(duplicate(),false);
+  context.data.moves.push({id:'new',raw:'purchase 25',posted:true,smsHashes:['hash-purchase 25']});
+  assert.equal(duplicate(),true);
+  context.data.moves=[];context.data.voidedMoves=[{move:{raw:'purchase 25',smsHashes:['hash-purchase 25']}}];
+  assert.equal(duplicate(),false);
+  context.data.voidedMoves=[];
+  assert.equal(duplicate(),true);
+});
