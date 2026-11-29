@@ -1269,6 +1269,15 @@
     return status.planned > 0 && status.rest === 0;
   }
 
+  function fundingSummary(accounts) {
+    return accounts.reduce((total, a) => {
+      const status = window.Accounting.fundingStatus(data, period, a.id);
+      total.planned += status.planned;
+      total.funded += status.funded;
+      total.rest += status.rest;
+      return total;
+    }, { planned: 0, funded: 0, rest: 0 });
+  }
   function bankGroups() {
     const names = [...new Set(data.accounts.map(bankGroup))];
     return names.map((name) => ({
@@ -1295,9 +1304,8 @@
     const allDone =
       fundingChildren.length > 0 && fundingChildren.every(isAccountConfirmed);
     const groupTotal = group.children.reduce((z, a) => z + fundedAmount(a), 0);
-    const confirmedTotal = group.children
-      .filter(isAccountConfirmed)
-      .reduce((z, a) => z + fundedAmount(a), 0);
+    const groupFunding = fundingSummary(group.children);
+    const confirmedTotal = groupFunding.funded;
     const completed = groups.filter(
       (g) =>
         g.children.some((a) => fundedItems(a).length) &&
@@ -1364,6 +1372,7 @@
       money(groupTotal) +
       " • المؤكد " +
       money(confirmedTotal) +
+      " • المتبقي للتغطية " + money(groupFunding.rest) +
       "</strong></div>";
     const acct =
       '<div class="funding-account ' +
@@ -1384,12 +1393,18 @@
             ? "لا توجد بنود مخصصة لهذا الحساب"
             : isAccountConfirmed(account)
               ? "✓ تم تأكيد تمويل الحساب لهذا الشهر"
-              : "لم يتم تأكيد تمويل الحساب لهذا الشهر") +
+              : window.Accounting.fundingStatus(data, period, account.id).funded > 0
+                ? "تمويل الحساب مؤكد جزئيًا؛ التأكيد السابق محفوظ"
+                : "لم يتم تأكيد تمويل الحساب لهذا الشهر") +
           "</span>" +
           '<p class="hint">مصدر التحويل: ' + esc(window.Accounting.accountLabel(data,data.fundingSources?.[period]?.[account.id] || data.settings.salaryAccountId)) + ' • حساب الاستلام: ' + esc(window.Accounting.accountLabel(data,account.id)) + '</p>' +
           '<div class="hint">المطلوب تحويله لهذا الحساب: <b>' +
           money(fundedAmount(account)) +
-          "</b></div>" +
+          "</b> • المؤكد سابقًا: <b>" +
+          money(window.Accounting.fundingStatus(data, period, account.id).funded) +
+          "</b> • المتبقي للتغطية: <b>" +
+          money(window.Accounting.fundingStatus(data, period, account.id).rest) +
+          "</b><br>زيادة المخصصات لا تنفذ تحويلًا تلقائيًا؛ يمكن الصرف من الرصيد الموجود.</div>" +
           '<div class="compact-list">' +
           fundedItems(account)
             .map(

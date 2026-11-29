@@ -70,3 +70,21 @@ test("account confirmation display matches saved funding status with halalas and
   context.period = "2027-01";
   assert.equal(vm.runInContext('isAccountConfirmed(data.accounts[0])', context), false);
 });
+
+test("funding summary preserves previous confirmation after a new allocation", () => {
+  const context = { window: {} };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root, "accounting-engine.js"), "utf8"), context);
+  context.window.Accounting = context.Accounting;
+  context.period = "2026-12";
+  context.data = { accounts: [{id:"main"}], budget: [{id:"base",month:"2026-12",bankAccountId:"main",amount:100}], moves: [], priorFunding: {"2026-12":{main:100}} };
+  const source = fs.readFileSync(path.join(root, "actual-v1.js"), "utf8");
+  vm.runInContext(source.slice(source.indexOf("  function fundingSummary(accounts)"), source.indexOf("  function bankGroups()")), context);
+  const summary = () => JSON.parse(vm.runInContext('JSON.stringify(fundingSummary(data.accounts))', context));
+  assert.deepEqual(summary(), {planned:100,funded:100,rest:0});
+  context.data.budget.push({id:"extra",month:"2026-12",bankAccountId:"main",amount:10});
+  assert.deepEqual(summary(), {planned:110,funded:100,rest:10});
+  context.data.budget.pop();
+  assert.deepEqual(summary(), {planned:100,funded:100,rest:0});
+  assert.equal(context.data.moves.length, 0);
+});
