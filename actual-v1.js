@@ -1383,8 +1383,8 @@
           (fundedItems(account).length === 0
             ? "لا توجد بنود مخصصة لهذا الحساب"
             : isAccountConfirmed(account)
-              ? "✓ تم تأكيد تنفيذ البند في الميزانية"
-              : "لم يتم تأكيد البند في الميزانية") +
+              ? "✓ تم تأكيد تمويل الحساب لهذا الشهر"
+              : "لم يتم تأكيد تمويل الحساب لهذا الشهر") +
           "</span>" +
           '<p class="hint">مصدر التحويل: ' + esc(window.Accounting.accountLabel(data,data.fundingSources?.[period]?.[account.id] || data.settings.salaryAccountId)) + ' • حساب الاستلام: ' + esc(window.Accounting.accountLabel(data,account.id)) + '</p>' +
           '<div class="hint">المطلوب تحويله لهذا الحساب: <b>' +
@@ -1397,7 +1397,11 @@
                 '<div class="list-row"><div><b>' +
                 esc(x.name) +
                 "</b><small>" +
-                (x.paid ? "✓ تم تنفيذ البند" : "○ لم يؤكد تنفيذ البند") +
+                (window.Accounting.paymentStatus(data, x).complete
+                  ? "✓ تم تنفيذ البند"
+                  : window.Accounting.paymentStatus(data, x).partial
+                    ? "◐ تم سداد البند جزئيًا"
+                    : "○ لم يؤكد تنفيذ البند") +
                 "</small></div><b>" +
                 money(x.amount) +
                 "</b></div>",
