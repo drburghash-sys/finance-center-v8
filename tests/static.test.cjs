@@ -126,3 +126,20 @@ test("SMS can be reposted after undo and is blocked again after repost", () => {
   context.data.voidedMoves=[];
   assert.equal(duplicate(),true);
 });
+
+test("budget page totals only saved items in the selected month", () => {
+  const source=fs.readFileSync(path.join(root,"actual-v1.js"),"utf8");
+  const start=source.indexOf('    const items = data.budget.filter',source.indexOf('  function contentBudget()'));
+  const code=source.slice(start,source.indexOf('    const saved =',start));
+  const context={window:{}};vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root,'accounting-engine.js'),'utf8'),context);
+  context.window.Accounting=context.Accounting;
+  context.window.FinanceCore={month:()=>{throw Error('Forecast templates must not enter saved budget totals');}};
+  context.data={budget:[{month:'2026-12',amount:100},{month:'2026-12',amount:0.25}]};
+  context.period='2027-01';
+  const evaluate=()=>vm.runInContext('(function(){'+code+'return planned;})()',context);
+  assert.equal(evaluate(),0);
+  context.data.budget.push({month:'2027-01',amount:20},{month:'2027-01',amount:0});
+  assert.equal(evaluate(),20);
+  context.period='2026-12';assert.equal(evaluate(),100.25);
+});

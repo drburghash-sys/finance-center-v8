@@ -1639,7 +1639,7 @@
   function contentBudget() {
     if (sub === "history") return contentBudgetHistory();
     const items = data.budget.filter((x) => x.month === period);
-    const planned = window.FinanceCore.month(data, period).planned;
+    const planned = window.Accounting.sum(items, (x) => x.amount);
     const saved = total(items.filter((x) => x.type === "saving"));
     const monthIncome = budgetIncomeForMonth(period),
       difference = monthIncome.total - planned;
@@ -1678,6 +1678,9 @@
       "<span>من البنود ادخار وتحويلات: <b>" +
       money(saved) +
       "</b></span></div>" +
+      (items.length === 0
+        ? '<div class="budget-variance-hint">لا توجد بنود محفوظة لهذا الشهر؛ المخصصات صفر، والمبلغ الظاهر دخل مخطط لم يُوزع بعد.</div>'
+        : "") +
       (monthIncome.assumedFromPrevious
         ? '<div class="budget-variance-hint">حُسب الدخل من آخر ميزانية محفوظة (' +
           esc(monthIncome.source) +
