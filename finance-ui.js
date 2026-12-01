@@ -717,6 +717,31 @@
       "</details></section>"
     );
   }
+
+  function reviewMonthClosure(month, reopening) {
+    const app=g.FinanceApp,d=app.get(),r=A.monthReview(d,month);
+    if(reopening) {
+      dialog("إعادة فتح ميزانية "+month,
+        '<p>سيُحفظ سبب إعادة الفتح في سجل المراجعة. لن تتغير الأرصدة أو الحركات.</p>'+
+        field("reason","سبب إعادة الفتح","","text","required"),
+        async v=>app.saveState(A.reopenMonth(app.get(),month,v.reason)));
+      return;
+    }
+    const pending=r.pending.map(b=>'<li>'+esc(b.name)+' — '+money(b.rest)+'</li>').join("");
+    dialog("مراجعة إغلاق ميزانية "+month,
+      '<p>دورة الراتب: '+esc(r.cycle.start)+' إلى '+esc(r.cycle.end)+'</p>'+
+      '<p>عدد البنود: '+r.itemCount+' • المخصصات: '+money(r.planned)+'</p>'+
+      '<p>المصروف المثبت: '+money(r.expenses)+' • سداد الديون: '+money(r.debtPaid)+
+      ' • الادخار: '+money(r.savings)+' • الاستثمار: '+money(r.investments)+'</p>'+
+      (pending?'<details><summary>بنود غير مسددة: '+money(r.unpaid)+'</summary><ul>'+pending+'</ul></details>':'<p>لا توجد مبالغ متبقية على البنود.</p>')+
+      (!r.canClose?'<p class="negative">الإغلاق غير متاح قبل انتهاء دورة الراتب أو دون بنود محفوظة. يمكنك مراجعة الملخص فقط.</p>':'')+
+      '<p>الإغلاق يحفظ المراجعة ويمنع تعديل الشهر حتى إعادة فتحه؛ لا يسدد البنود ولا يحول الفائض تلقائيًا.</p>'+
+      '<label><input type="checkbox" name="reviewed" required> راجعت الأرصدة البنكية والمدفوعات والنسخة الاحتياطية.</label>'+
+      (r.unpaid>0?'<label><input type="checkbox" name="acceptUnpaid" required> أعتمد الإغلاق مع بقاء البنود المذكورة غير مسددة.</label>':''),
+      async v=>app.saveState(A.closeMonth(app.get(),month,{reviewed:v.reviewed==="on",acceptUnpaid:v.acceptUnpaid==="on"})));
+    if(!r.canClose) host.querySelector('[type="submit"]').disabled=true;
+  }
+
   // Capture before the retained UI's legacy handlers. No duplicate posting paths.
   document.addEventListener(
     "click",
@@ -731,6 +756,8 @@
       const action = b.dataset.action;
       if (
         ![
+          "reviewCloseMonth",
+          "reopenMonth",
           "payBudgetV3",
           "confirmVisaPayment",
           "toggleBudgetPaid",
@@ -749,7 +776,8 @@
       e.stopImmediatePropagation();
       try {
         const d = g.FinanceApp.get();
-        if (action === "freshStart") freshStart();
+        if (action === "reviewCloseMonth" || action === "reopenMonth") reviewMonthClosure(b.dataset.id,action === "reopenMonth");
+        else if (action === "freshStart") freshStart();
         else if (action === "restoreFreshStart") {
           if(confirm("استعادة الأرشيف؟ سيُحفظ السجل الحالي كنسخة قبل الاستعادة.")) g.FinanceApp.restoreFreshStart().catch(err=>alert(err.message));
         }

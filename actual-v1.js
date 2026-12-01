@@ -1624,6 +1624,10 @@
   }
   function contentBudget() {
     if (sub === "history") return contentBudgetHistory();
+    const closed = !!data.monthClosures?.[period]?.closed;
+    const closurePanel = panel("مراجعة وإغلاق الشهر",
+      '<p>' + (closed ? "الشهر مغلق؛ أعد فتحه قبل أي تعديل." : "الشهر مفتوح للصرف؛ الإغلاق لا ينشئ دفعات أو تحويلات.") + '</p>',
+      button(closed ? "إعادة فتح الشهر" : "مراجعة وإغلاق الشهر", closed ? "reopenMonth" : "reviewCloseMonth", period, "outline"));
     const items = data.budget.filter((x) => x.month === period);
     const planned = window.Accounting.sum(items, (x) => x.amount);
     const saved = total(items.filter((x) => x.type === "saving"));
@@ -1688,7 +1692,7 @@
     ]);
     if (sub === "categories")
       return (
-        varianceBox + cycleNote +
+        closurePanel + varianceBox + cycleNote +
         metrics +
         panel("مدفوعات منفصلة عن المصروف", '<p>سداد الديون: ' + money(paymentReport.debtPaid) + ' • ادخار وتحويلات مخصصة: ' + money(paymentReport.savings) + ' • استثمار: ' + money(paymentReport.investments) + '</p>') +
         panel(
@@ -1731,21 +1735,21 @@
                   : "غير مدفوع",
             s.complete ? "done" : "warn",
           ) +
-          (x.amount > 0 || s.moves.length
+          (!closed && (x.amount > 0 || s.moves.length)
             ? button(s.complete ? "مدفوع — عرض التفاصيل" : "تأكيد الدفع", "payBudgetV3", x.id, s.complete ? "outline" : "primary")
-            : "<span>لا يستحق سدادًا</span>") +
-          actions("Budget", x.id) +
+            : (closed ? "<span>الشهر مغلق — للقراءة فقط</span>" : "<span>لا يستحق سدادًا</span>")) +
+          (closed ? "" : actions("Budget", x.id)) +
           "</div></div>",
       )
       .join("");
     return (
-      varianceBox + cycleNote +
+      closurePanel + varianceBox + cycleNote +
       incomeSourcesPanel(period) +
       metrics +
       panel(
         "بنود ميزانية " + period,
         rows || blank("لا توجد بنود"),
-        button("إضافة بند", "newBudget", null, "primary") +
+        closed ? "" : button("إضافة بند", "newBudget", null, "primary") +
           button("نسخ الشهر السابق", "copyPrevBudget", null, "outline"),
       ) +
       panel(
