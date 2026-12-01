@@ -30,6 +30,53 @@
   const ym = (i) =>
     Math.floor(i / 12) + "-" + String((i % 12) + 1).padStart(2, "0");
   const active = (m) => m.posted !== false && !m.importedHistory;
+  function salaryCycle(d, month) {
+    if (!Number.isFinite(idx(month))) throw Error("شهر الميزانية غير صالح");
+    const day = Number(d.salaryCountdown?.day ?? d.settings?.salary?.day ?? d.autoSalary?.day ?? 27);
+    const payDay = Number.isInteger(day) && day >= 1 && day <= 31 ? day : 27;
+    const boundary = (m) => {
+      const [y, n] = m.split("-").map(Number);
+      const last = new Date(Date.UTC(y, n, 0)).getUTCDate();
+      return m + "-" + String(Math.min(payDay, last)).padStart(2, "0");
+    };
+    const start = boundary(ym(idx(month) - 1)), next = boundary(month);
+    const end = new Date(next + "T12:00:00Z"); end.setUTCDate(end.getUTCDate() - 1);
+    return { month, start, end: end.toISOString().slice(0, 10), next, day: payDay };
+  }
+  function movementMonth(d, move) {
+    // Existing explicit allocations are preserved. Unassigned movements follow the salary day.
+    if (Number.isFinite(idx(move.budgetMonth))) return move.budgetMonth;
+    const linked = d.budget?.find(b => b.id === move.budgetItemId);
+    if (linked) return linked.month;
+    const date = String(move.date || "").slice(0, 10), month = date.slice(0, 7);
+    if (!Number.isFinite(idx(month))) return "";
+    return date >= salaryCycle(d, month).next ? ym(idx(month) + 1) : month;
+  }
+  function budgetPayments(d, month) {
+    const groups = {}, tx = d.moves.filter(m => active(m) && movementMonth(d, m) === month);
+    let priorExpenses = 0, newExpenses = 0, debtPaid = 0, savings = 0, investments = 0;
+    const add = (name, amount) => { groups[name] = sar(val(groups[name]) + val(amount)); };
+    for (const b of d.budget.filter(b => b.month === month)) {
+      const status = paymentStatus(d, b);
+      const prior = sar(val(status.paid) - val(sum(status.moves, m => m.amount)));
+      if (category(b) === "loan" || category(b) === "visa" || b.type === "debt") debtPaid += prior;
+      else if (b.type === "saving") savings += prior;
+      else if (b.type === "investment") investments += prior;
+      else { priorExpenses += prior; if (prior) add(b.name, prior); }
+    }
+    for (const m of tx) {
+      const b = d.budget.find(b => b.id === m.budgetItemId);
+      if (["expense", "charge", "fee", "refund"].includes(m.kind)) {
+        const amount = m.kind === "refund" ? -m.amount : m.amount;
+        newExpenses += amount; add(b?.name || m.category || "أخرى", amount);
+      } else if (m.kind === "repayment") debtPaid += m.amount;
+      else if (m.kind === "transfer" && b?.type === "saving") savings += m.amount;
+      else if (m.kind === "transfer" && b?.type === "investment") investments += m.amount;
+    }
+    return { priorExpenses: sar(Math.round(priorExpenses*100)), newExpenses: sar(Math.round(newExpenses*100)),
+      expenses: sar(Math.round((priorExpenses + newExpenses)*100)), debtPaid: sar(Math.round(debtPaid*100)),
+      savings: sar(Math.round(savings*100)), investments: sar(Math.round(investments*100)), groups, cycle: salaryCycle(d, month) };
+  }
   function delta(m, id) {
     return active(m)
       ? (m.to === id ? val(m.amount) : 0) -
@@ -941,6 +988,7 @@
     return d;
   }
   g.Accounting = {
+    salaryCycle, movementMonth, budgetPayments,
     accountLabel, paymentSource, correctPaymentSource, correctFundingSource,
     confirmBudgetPayment,
     fundingStatus, confirmFunding,

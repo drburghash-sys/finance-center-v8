@@ -217,7 +217,7 @@
     data.accounts.filter((x) => ["bank", "reserve", "cash"].includes(x.role));
   const movements = (m = period) =>
     data.moves.filter(
-      (x) => window.Accounting.active(x) && x.date.slice(0, 7) === m,
+      (x) => window.Accounting.active(x) && window.Accounting.movementMonth(data, x) === m,
     );
   const total = (a, selector) =>
     a
@@ -227,20 +227,8 @@
     total(
       movements(m).filter((x) => x.kind === "income" || x.kind === "profit"),
     );
-  const expenseM = (m = period) =>
-    total(
-      movements(m).filter((x) => x.kind === "expense" || x.kind === "charge"),
-    ) -
-    total(movements(m).filter((x) => x.kind === "refund")) +
-    total(
-      movements(m).filter((x) => x.kind === "repayment"),
-      (x) =>
-        x.principalKnown === false
-          ? 0
-          : Math.max(0, num(x.amount) - num(x.principal)),
-    );
-  const paidM = (m = period) =>
-    total(movements(m).filter((x) => x.kind === "repayment"));
+  const expenseM = (m = period) => window.Accounting.budgetPayments(data, m).expenses;
+  const paidM = (m = period) => window.Accounting.budgetPayments(data, m).debtPaid;
   const netCash = () => total(banks(), accountBalance);
   const reserveCash = () => total(reserves(), accountBalance);
   const invCash = () =>
@@ -893,9 +881,7 @@
     }
     const salaryMessage =
         kind === "income" && /راتب|salary|payroll/i.test(parsed.raw),
-      salaryMonth = window.FinanceCore.ym(
-        window.FinanceCore.idx(date.slice(0, 7)) + 1,
-      );
+      salaryMonth = window.Accounting.movementMonth(data, { date });
     if (
       salaryMessage &&
       data.moves.some(
@@ -1025,7 +1011,7 @@
     data.seenHashes[oldHash] = 1;
     data.seenHashes[parsed.hash] = 1;
     data.lastSmsMoveId = entry.id;
-    period = date.slice(0, 7);
+    period = window.Accounting.movementMonth(data, entry);
     smsDraft = null;
     smsStatus =
       "✓ " +
@@ -1690,32 +1676,26 @@
         ? '<div class="budget-variance-hint">لم أجد دخلًا مخططًا مؤكدًا للشهر؛ أدخل الراتب أو استورد بيانات الميزانية للحصول على نتيجة دقيقة.</div>'
         : "") +
       '<div class="budget-variance-hint">هذا فرق بين الدخل والمخصصات قبل التنفيذ. تحويل حساب الالتزامات ادخار وليس مصروفًا، لكنه يحجز جزءًا من الدخل ولذلك يدخل في حساب الفائض أو العجز.</div></section>';
-    const categories = {};
-    data.moves
-      .filter(
-        (m) =>
-          window.Accounting.active(m) &&
-          m.date.slice(0, 7) === period &&
-          (m.kind === "expense" || m.kind === "charge"),
-      )
-      .forEach((m) => {
-        const k = m.category || "أخرى";
-        categories[k] = (categories[k] || 0) + num(m.amount);
-      });
+    const paymentReport = window.Accounting.budgetPayments(data, period);
+    const categories = paymentReport.groups;
+    const cycleNote = '<p class="body-note">دورة الميزانية: ' + esc(paymentReport.cycle.start) + ' إلى ' + esc(paymentReport.cycle.end) + ' بحسب يوم الراتب المحدد. التخصيص اليدوي لشهر الميزانية له الأولوية.</p>';
     const metrics = stats([
       box("بنود مخططة للشهر", planned, "تتضمن تحويل الادخار إن وجد", "blue"),
       box("منها ادخار مخطط", saved, "ليس مصروفًا فعليًا", "violet"),
-      box("المصروف الفعلي", expenseM(), "من الحركات المسجلة", "coral"),
+      box("مصروفات الميزانية المثبتة", paymentReport.expenses, "تشمل المدفوع سابقًا والحركات الجديدة مرة واحدة", "coral"),
+      box("مدفوع سابقًا", paymentReport.priorExpenses, "مثبت ضمن أرصدة البداية؛ دون خصم جديد", "violet"),
+      box("مصروفات جديدة", paymentReport.newExpenses, "بحسب دورة الراتب أو التخصيص اليدوي", "blue"),
     ]);
     if (sub === "categories")
       return (
-        varianceBox +
+        varianceBox + cycleNote +
         metrics +
+        panel("مدفوعات منفصلة عن المصروف", '<p>سداد الديون: ' + money(paymentReport.debtPaid) + ' • ادخار وتحويلات مخصصة: ' + money(paymentReport.savings) + ' • استثمار: ' + money(paymentReport.investments) + '</p>') +
         panel(
           "المصروفات المنفذة حسب البند",
           bars(
             Object.entries(categories).sort((a, b) => b[1] - a[1]),
-            "تم احتساب الصرف من عمليات فعلية فقط",
+            "تشمل إثباتات الدفع السابقة والحركات الجديدة دون إعادة الخصم",
           ),
         )
       );
@@ -1759,7 +1739,7 @@
       )
       .join("");
     return (
-      varianceBox +
+      varianceBox + cycleNote +
       incomeSourcesPanel(period) +
       metrics +
       panel(
@@ -2004,7 +1984,7 @@
     const arr = data.moves
       .filter(
         (x) =>
-          x.date.slice(0, 7) === period && (!kinds || kinds.includes(x.kind)),
+          window.Accounting.movementMonth(data, x) === period && (!kinds || kinds.includes(x.kind)),
       )
       .slice()
       .sort((a, b) => b.date.localeCompare(a.date))
@@ -2012,18 +1992,18 @@
     return (
       stats([
         box("دخل الشهر", incomeM(), "دخل وأرباح مدخلة", "blue"),
-        box("مصروف الشهر", expenseM(), "يشمل مشتريات الفيزا المسجلة", "coral"),
+        box("مصروف ميزانية الشهر", expenseM(), "المدفوع سابقًا والحركات الجديدة؛ الديون والتحويلات منفصلة", "coral"),
         box("سداد الديون", paidM(), "تدفق نقدي وليس شراء جديدًا", "amber"),
       ]) +
       panel(
-        "حركات " + period,
-        entryList(
+        "حركات ميزانية " + period,
+        '<p class="body-note">دورة الراتب: ' + esc(window.Accounting.salaryCycle(data, period).start) + ' إلى ' + esc(window.Accounting.salaryCycle(data, period).end) + '. تعرض القائمة الحركات المسجلة؛ إثباتات الدفع السابق تظهر في تقرير مصروفات الميزانية.</p>' + entryList(
           arr.map((m) => ({
             title: moveName(m) + " • " + (m.category || "بدون تصنيف"),
             subtitle:
               m.date +
               " • " +
-              moveAccounts(m) +
+              moveAccounts(m) + " • ميزانية " + window.Accounting.movementMonth(data, m) +
               (m.commitmentKey ? " • مرتبط باستحقاق" : ""),
             value: money(m.amount),
             tag: m.importedHistory
@@ -3121,7 +3101,7 @@
           "دون مشروع",
         );
       inner +=
-        field("شهر الميزانية (اختياري)", "budgetMonth", period, "month") +
+        field("شهر الميزانية (اختياري؛ فارغ = تلقائي حسب دورة الراتب)", "budgetMonth", "", "month") +
         select(
           "ربط ببند (اختياري)",
           "budgetItemId",
@@ -3611,7 +3591,7 @@
           action: "edit",
         });
       }
-      period = m.date.slice(0, 7);
+      period = window.Accounting.movementMonth(data, m);
     }
     closeModal();
     keep();

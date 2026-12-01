@@ -850,3 +850,44 @@ test("correcting bank transfer route never changes funding completion or cash",(
   assert.deepEqual(A.fundingStatus(n,"2026-12","bills"),A.fundingStatus(d,"2026-12","bills"));
   assert.deepEqual(n.moves,d.moves);for(const a of d.accounts)assert.equal(A.balance(n,a.id),A.balance(d,a.id));
 });
+
+test("salary cycle assigns date boundaries, year rollover and changed pay day without edits", () => {
+  const d=fixture();d.salaryCountdown={day:27};
+  assert.equal(A.movementMonth(d,{date:'2026-11-26'}),'2026-11');
+  assert.equal(A.movementMonth(d,{date:'2026-11-27'}),'2026-12');
+  assert.equal(A.movementMonth(d,{date:'2026-12-26'}),'2026-12');
+  assert.equal(A.movementMonth(d,{date:'2026-12-27'}),'2027-01');
+  assert.equal(A.movementMonth(d,{date:'2026-11-30',budgetMonth:'2026-11'}),'2026-11');
+  assert.deepEqual(A.salaryCycle(d,'2026-12'),{month:'2026-12',start:'2026-11-27',end:'2026-12-26',next:'2026-12-27',day:27});
+  d.salaryCountdown.day=25;
+  assert.equal(A.movementMonth(d,{date:'2026-11-25'}),'2026-12');
+  assert.equal(A.salaryCycle(d,'2026-12').start,'2026-11-25');
+  d.salaryCountdown.day=31;
+  assert.equal(A.salaryCycle(d,'2027-03').start,'2027-02-28');
+  assert.equal(A.salaryCycle(d,'2028-03').start,'2028-02-29');
+});
+
+test("budget report combines prior proofs and new payments once without posting cash", () => {
+  const d=fixture();d.salaryCountdown={day:27};d.budget=[
+    {id:'expense',month:'2026-12',name:'Home',amount:100,type:'expense'},
+    {id:'loan',month:'2026-12',name:'قروض',amount:20,type:'debt'},
+    {id:'save',month:'2026-12',name:'Saving',amount:30,type:'saving'},
+    {id:'invest',month:'2026-12',name:'Investment',amount:40,type:'investment'}
+  ];
+  d.priorPayments=[{id:'p',itemId:'expense',month:'2026-12',amount:60},
+    {id:'l',itemId:'loan',month:'2026-12',amount:20},
+    {id:'s',itemId:'save',month:'2026-12',amount:30},
+    {id:'i',itemId:'invest',month:'2026-12',amount:40},
+    {id:'cancel',itemId:'expense',month:'2026-12',amount:9,reversed:true}];
+  d.moves=[{id:'new',kind:'expense',date:'2026-11-28',amount:40,from:'salary',budgetItemId:'expense'},
+    {id:'sms',kind:'expense',date:'2026-11-29',amount:25,from:'salary',category:'Daily'},
+    {id:'transfer',kind:'transfer',date:'2026-11-29',amount:10,from:'salary',to:'bills'},
+    {id:'cancelled',kind:'expense',date:'2026-11-29',amount:99,posted:false},
+    {id:'manual',kind:'expense',date:'2026-11-29',budgetMonth:'2026-11',amount:7},
+    {id:'january',kind:'expense',date:'2026-12-27',amount:5}];
+  const before=JSON.stringify(d),r=A.budgetPayments(d,'2026-12');
+  assert.equal(r.priorExpenses,60);assert.equal(r.newExpenses,65);assert.equal(r.expenses,125);
+  assert.equal(r.debtPaid,20);assert.equal(r.savings,30);assert.equal(r.investments,40);
+  assert.deepEqual(r.groups,{Home:100,Daily:25});assert.equal(JSON.stringify(d),before);
+  d.moves[0].posted=false;assert.equal(A.budgetPayments(d,'2026-12').expenses,85);
+});
