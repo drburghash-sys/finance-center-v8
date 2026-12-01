@@ -495,7 +495,73 @@
     });
     return d;
   }
+
+  function monthReview(d, month) {
+    const cycle = salaryCycle(d, month), items = d.budget.filter(b => b.month === month);
+    const pending = items.map(b => ({ id:b.id, name:b.name, rest:paymentStatus(d,b).rest })).filter(b => b.rest > 0);
+    const report = budgetPayments(d, month);
+    return { month, cycle, itemCount:items.length, planned:sum(items,b=>b.amount),
+      pending, unpaid:sum(pending,b=>b.rest), expenses:report.expenses,
+      priorExpenses:report.priorExpenses, newExpenses:report.newExpenses,
+      debtPaid:report.debtPaid, savings:report.savings, investments:report.investments,
+      canClose:items.length > 0 && today() >= cycle.next,
+      closed:!!d.monthClosures?.[month]?.closed };
+  }
+  function closeMonth(input, month, review = {}) {
+    const d=clone(input), summary=monthReview(d,month);
+    if(summary.closed) throw Error("الشهر مغلق بالفعل");
+    if(!summary.itemCount) throw Error("لا توجد ميزانية محفوظة لإغلاقها");
+    if(!summary.canClose) throw Error("لا يمكن إغلاق الشهر قبل نهاية دورة الراتب");
+    if(review.reviewed !== true) throw Error("أكد مراجعة الأرصدة والمدفوعات أولًا");
+    if(summary.unpaid > 0 && review.acceptUnpaid !== true) throw Error("توجد بنود غير مسددة؛ راجعها أو أكد إبقاءها غير مسددة");
+    d.monthClosures ??= {};
+    d.monthClosures[month]={closed:true,closedAt:stamp(),summary,
+      balances:Object.fromEntries(d.accounts.map(a=>[a.id,balance(d,a)])),
+      debtBalances:Object.fromEntries(d.debts.map(a=>[a.id,debtBalance(d,a)]))};
+    audit(d,"month-close",{month,summary});
+    return d;
+  }
+  function reopenMonth(input, month, reason) {
+    const d=clone(input);
+    if(!d.monthClosures?.[month]?.closed) throw Error("الشهر غير مغلق");
+    reason=String(reason||"").trim();
+    if(!reason) throw Error("أدخل سبب إعادة فتح الشهر");
+    d.monthClosures[month]={...d.monthClosures[month],closed:false,reopenedAt:stamp(),reopenReason:reason};
+    audit(d,"month-reopen",{month,reason});
+    return d;
+  }
+  function monthProtectedData(d, month) {
+    return {
+      budget:d.budget.filter(b=>b.month===month),
+      moves:d.moves.filter(m=>movementMonth(d,m)===month),
+      priorPayments:(d.priorPayments||[]).filter(p=>p.month===month),
+      priorFunding:d.priorFunding?.[month]||null,
+      fundingLinks:(d.fundingLinks||[]).filter(p=>p.month===month),
+      fundingSources:d.fundingSources?.[month]||null,
+      salaryReceipt:d.salaryReceipts?.[month]||null,
+      openingSalary:d.openingSalary?.month===month?d.openingSalary:null,
+      settledStart:d.settledStarts?.[month]||null,
+      incomePlan:d.budgetIncomeOverrides?.[month]||null,
+      legacyMonth:d.legacy?.budgetMonths?.[month]||null,
+      cycle:salaryCycle(d,month)
+    };
+  }
+  function protectClosedMonths(before, next) {
+    for(const [month,record] of Object.entries(before.monthClosures||{})) {
+      if(!record.closed) continue;
+      if(JSON.stringify(monthProtectedData(before,month))!==JSON.stringify(monthProtectedData(next,month)))
+        throw Error("ميزانية "+month+" مغلقة؛ أعد فتحها قبل تعديلها");
+      if(JSON.stringify(record)!==JSON.stringify(next.monthClosures?.[month])) {
+        const added=(next.ledgerEvents||[]).slice((before.ledgerEvents||[]).length);
+        if(next.monthClosures?.[month]?.closed!==false ||
+          !added.some(e=>e.type==="month-reopen"&&e.month===month&&String(e.reason||"").trim()))
+          throw Error("استخدم إعادة فتح الشهر مع تسجيل السبب");
+      }
+    }
+  }
+
   function reconcileChanges(before, next) {
+    protectClosedMonths(before, next);
     // Legacy editors are adapters: cancellations retain the original and every edit has a before-image.
     for (const old of before.moves) {
       let m = next.moves.find((x) => x.id === old.id);
@@ -988,6 +1054,7 @@
     return d;
   }
   g.Accounting = {
+    monthReview, closeMonth, reopenMonth,
     salaryCycle, movementMonth, budgetPayments,
     accountLabel, paymentSource, correctPaymentSource, correctFundingSource,
     confirmBudgetPayment,

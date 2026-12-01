@@ -891,3 +891,48 @@ test("budget report combines prior proofs and new payments once without posting 
   assert.deepEqual(r.groups,{Home:100,Daily:25});assert.equal(JSON.stringify(d),before);
   d.moves[0].posted=false;assert.equal(A.budgetPayments(d,'2026-12').expenses,85);
 });
+
+test("closing and reopening preserves financial records", () => {
+ const d=fixture();d.budget[0].month="2020-01";d.salaryCountdown={day:27};
+ const original=JSON.stringify(d);
+ assert.throws(()=>A.closeMonth(d,"2020-01"),/مراجعة/);
+ assert.throws(()=>A.closeMonth(d,"2020-01",{reviewed:true}),/غير مسددة/);
+ const c=A.closeMonth(d,"2020-01",{reviewed:true,acceptUnpaid:true});A.reconcileChanges(d,c);
+ assert.equal(c.monthClosures["2020-01"].closed,true);
+ for(const key of ["accounts","debts","moves","budget","priorPayments","priorFunding"])assert.deepEqual(c[key],d[key]);
+ assert.equal(JSON.stringify(d),original);
+ assert.throws(()=>A.closeMonth(c,"2020-01",{reviewed:true}),/مغلق/);
+ assert.throws(()=>A.reopenMonth(c,"2020-01",""),/سبب/);
+ const r=A.reopenMonth(c,"2020-01","تصحيح بند");A.reconcileChanges(c,r);
+ assert.equal(r.monthClosures["2020-01"].closed,false);
+ const next=A.clone(r);next.budget[0].amount=900;assert.doesNotThrow(()=>A.reconcileChanges(r,next));
+});
+test("closed month guards budget, movements, proofs, income and salary cycle", () => {
+ const d=fixture();d.budget[0].month="2020-01";d.salaryCountdown={day:27};
+ const c=A.closeMonth(d,"2020-01",{reviewed:true,acceptUnpaid:true});
+ const changes=[n=>n.budget[0].amount=2,n=>n.budget=[],
+ n=>n.moves.push(move("x","expense",10,{from:"salary",date:"2019-12-28"})),
+ n=>n.priorFunding={"2020-01":{bills:100}},
+ n=>n.priorPayments=[{id:"p",itemId:"b",month:"2020-01",amount:10}],
+ n=>n.salaryReceipts={"2020-01":{mode:"included",amount:100}},
+ n=>n.budgetIncomeOverrides={"2020-01":{salary:100,lines:[]}},
+ n=>n.salaryCountdown.day=25,n=>delete n.monthClosures["2020-01"]];
+ for(const f of changes){const n=A.clone(c);f(n);assert.throws(()=>A.reconcileChanges(c,n),/مغلق|إعادة فتح/);}
+ const n=A.clone(c);n.budget.push({...n.budget[0],id:"next",month:"2020-02"});assert.doesNotThrow(()=>A.reconcileChanges(c,n));
+ const r=A.reopenMonth(c,"2020-01","مراجعة");r.budget[0].amount=50;assert.throws(()=>A.reconcileChanges(c,r),/مغلقة/);
+});
+test("month close blocks unfinished cycles and empty months and survives export", () => {
+ const d=fixture();d.budget[0].month="2099-01";
+ assert.equal(A.monthReview(d,"2099-01").canClose,false);
+ assert.throws(()=>A.closeMonth(d,"2099-01",{reviewed:true,acceptUnpaid:true}),/نهاية دورة/);
+ assert.throws(()=>A.closeMonth(d,"2020-02",{reviewed:true}),/ميزانية محفوظة/);
+ d.budget[0].month="2020-01";const c=A.closeMonth(d,"2020-01",{reviewed:true,acceptUnpaid:true});
+ assert.deepEqual(A.migrate(JSON.parse(JSON.stringify(c))).monthClosures,c.monthClosures);
+});
+test("closed month blocks reversing and reassignment of existing payments", () => {
+ const d=fixture();d.budget[0].month="2020-01";
+ d.moves.push(move("payment","expense",10,{from:"salary",date:"2020-01-05",budgetMonth:"2020-01",budgetItemId:"b"}));
+ const c=A.closeMonth(d,"2020-01",{reviewed:true,acceptUnpaid:true});
+ for(const f of [n=>A.reverse(n,"payment"),n=>n.moves[0].budgetMonth="2020-02",n=>n.moves=[]]){
+ const n=A.clone(c);f(n);assert.throws(()=>A.reconcileChanges(c,n),/مغلقة/);}
+});
